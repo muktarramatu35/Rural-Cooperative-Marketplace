@@ -8,6 +8,10 @@
 (define-constant err-not-member (err u106))
 (define-constant err-product-unavailable (err u107))
 (define-constant err-invalid-quantity (err u108))
+(define-constant err-already-reviewed (err u109))
+(define-constant err-not-reviewed (err u110))
+(define-constant err-not-eligible (err u111))
+(define-constant err-invalid-rating (err u112))
 
 (define-map cooperatives
     principal
@@ -57,6 +61,38 @@
         total-price: uint,
         status: (string-ascii 20),
         created-at: uint,
+    }
+)
+
+(define-map purchase-index
+    {
+        buyer: principal,
+        product-id: uint,
+    }
+    {
+        total-quantity: uint,
+        last-purchased-at: uint,
+    }
+)
+
+(define-map reviews
+    {
+        product-id: uint,
+        reviewer: principal,
+    }
+    {
+        rating: uint,
+        text: (string-utf8 280),
+        created-at: uint,
+        updated-at: uint,
+    }
+)
+
+(define-map review-stats
+    uint
+    {
+        count: uint,
+        sum: uint,
     }
 )
 
@@ -208,6 +244,10 @@
             (platform-fee (/ (* total-price (var-get platform-fee-percentage)) u10000))
             (seller-amount (- total-price platform-fee))
             (order-id (var-get next-order-id))
+            (purchase-key {
+                buyer: tx-sender,
+                product-id: product-id,
+            })
         )
         (asserts! (get active product-data) err-product-unavailable)
         (asserts! (>= (get quantity product-data) quantity) err-invalid-quantity)
@@ -226,7 +266,101 @@
             created-at: stacks-block-height,
         })
         (var-set next-order-id (+ order-id u1))
+        (let ((existing-purchase (map-get? purchase-index purchase-key)))
+            (match existing-purchase purchase
+                (map-set purchase-index purchase-key {
+                    total-quantity: (+ (get total-quantity purchase) quantity),
+                    last-purchased-at: stacks-block-height,
+                })
+                (map-set purchase-index purchase-key {
+                    total-quantity: quantity,
+                    last-purchased-at: stacks-block-height,
+                })
+            )
+        )
         (ok order-id)
+    )
+)
+
+(define-public (create-review
+        (product-id uint)
+        (rating uint)
+        (text (string-utf8 280))
+    )
+    (let (
+            (review-key {
+                product-id: product-id,
+                reviewer: tx-sender,
+            })
+            (purchase-key {
+                buyer: tx-sender,
+                product-id: product-id,
+            })
+        )
+        (asserts! (and (>= rating u1) (<= rating u5)) err-invalid-rating)
+        (asserts! (is-none (map-get? reviews review-key)) err-already-reviewed)
+        (let ((purchase-data (unwrap! (map-get? purchase-index purchase-key) err-not-eligible)))
+            (asserts! (> (get total-quantity purchase-data) u0) err-not-eligible)
+            (map-set reviews review-key {
+                rating: rating,
+                text: text,
+                created-at: stacks-block-height,
+                updated-at: stacks-block-height,
+            })
+            (let ((existing-stats (map-get? review-stats product-id)))
+                (match existing-stats stats
+                    (map-set review-stats product-id {
+                        count: (+ (get count stats) u1),
+                        sum: (+ (get sum stats) rating),
+                    })
+                    (map-set review-stats product-id {
+                        count: u1,
+                        sum: rating,
+                    })
+                )
+            )
+            (ok true)
+        )
+    )
+)
+
+(define-public (update-review
+        (product-id uint)
+        (rating uint)
+        (text (string-utf8 280))
+    )
+    (let (
+            (review-key {
+                product-id: product-id,
+                reviewer: tx-sender,
+            })
+        )
+        (asserts! (and (>= rating u1) (<= rating u5)) err-invalid-rating)
+        (let ((existing-review (unwrap! (map-get? reviews review-key) err-not-reviewed)))
+            (let ((old-rating (get rating existing-review)))
+                (map-set reviews review-key {
+                    rating: rating,
+                    text: text,
+                    created-at: (get created-at existing-review),
+                    updated-at: stacks-block-height,
+                })
+                (let ((existing-stats (map-get? review-stats product-id)))
+                    (match existing-stats stats
+                        (let ((new-sum (+ (- (get sum stats) old-rating) rating)))
+                            (map-set review-stats product-id {
+                                count: (get count stats),
+                                sum: new-sum,
+                            })
+                        )
+                        (map-set review-stats product-id {
+                            count: u1,
+                            sum: rating,
+                        })
+                    )
+                )
+                (ok true)
+            )
+        )
     )
 )
 
@@ -269,6 +403,51 @@
 
 (define-read-only (get-order (order-id uint))
     (map-get? orders order-id)
+)
+
+(define-read-only (get-review
+        (product-id uint)
+        (reviewer principal)
+    )
+    (map-get? reviews {
+        product-id: product-id,
+        reviewer: reviewer,
+    })
+)
+
+(define-read-only (get-product-rating (product-id uint))
+    (let ((stats (map-get? review-stats product-id)))
+        (match stats rating-stats
+            {
+                count: (get count rating-stats),
+                sum: (get sum rating-stats),
+                average: (if (is-eq (get count rating-stats) u0)
+                           u0
+                           (/ (get sum rating-stats) (get count rating-stats))
+                         ),
+            }
+            {
+                count: u0,
+                sum: u0,
+                average: u0,
+            }
+        )
+    )
+)
+
+(define-read-only (has-purchased
+        (product-id uint)
+        (buyer principal)
+    )
+    (let ((purchase-data (map-get? purchase-index {
+            buyer: buyer,
+            product-id: product-id,
+        })))
+        (match purchase-data purchase
+            (> (get total-quantity purchase) u0)
+            false
+        )
+    )
 )
 
 (define-read-only (get-platform-fee)
