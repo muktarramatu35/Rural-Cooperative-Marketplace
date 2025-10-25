@@ -267,8 +267,8 @@
         })
         (var-set next-order-id (+ order-id u1))
         (let ((existing-purchase (map-get? purchase-index purchase-key)))
-            (match existing-purchase purchase
-                (map-set purchase-index purchase-key {
+            (match existing-purchase
+                purchase (map-set purchase-index purchase-key {
                     total-quantity: (+ (get total-quantity purchase) quantity),
                     last-purchased-at: stacks-block-height,
                 })
@@ -308,8 +308,8 @@
                 updated-at: stacks-block-height,
             })
             (let ((existing-stats (map-get? review-stats product-id)))
-                (match existing-stats stats
-                    (map-set review-stats product-id {
+                (match existing-stats
+                    stats (map-set review-stats product-id {
                         count: (+ (get count stats) u1),
                         sum: (+ (get sum stats) rating),
                     })
@@ -329,12 +329,10 @@
         (rating uint)
         (text (string-utf8 280))
     )
-    (let (
-            (review-key {
-                product-id: product-id,
-                reviewer: tx-sender,
-            })
-        )
+    (let ((review-key {
+            product-id: product-id,
+            reviewer: tx-sender,
+        }))
         (asserts! (and (>= rating u1) (<= rating u5)) err-invalid-rating)
         (let ((existing-review (unwrap! (map-get? reviews review-key) err-not-reviewed)))
             (let ((old-rating (get rating existing-review)))
@@ -345,8 +343,8 @@
                     updated-at: stacks-block-height,
                 })
                 (let ((existing-stats (map-get? review-stats product-id)))
-                    (match existing-stats stats
-                        (let ((new-sum (+ (- (get sum stats) old-rating) rating)))
+                    (match existing-stats
+                        stats (let ((new-sum (+ (- (get sum stats) old-rating) rating)))
                             (map-set review-stats product-id {
                                 count: (get count stats),
                                 sum: new-sum,
@@ -417,14 +415,15 @@
 
 (define-read-only (get-product-rating (product-id uint))
     (let ((stats (map-get? review-stats product-id)))
-        (match stats rating-stats
+        (match stats
+            rating-stats
             {
                 count: (get count rating-stats),
                 sum: (get sum rating-stats),
                 average: (if (is-eq (get count rating-stats) u0)
-                           u0
-                           (/ (get sum rating-stats) (get count rating-stats))
-                         ),
+                    u0
+                    (/ (get sum rating-stats) (get count rating-stats))
+                ),
             }
             {
                 count: u0,
@@ -443,8 +442,8 @@
             buyer: buyer,
             product-id: product-id,
         })))
-        (match purchase-data purchase
-            (> (get total-quantity purchase) u0)
+        (match purchase-data
+            purchase (> (get total-quantity purchase) u0)
             false
         )
     )
