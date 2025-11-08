@@ -12,6 +12,8 @@
 (define-constant err-not-reviewed (err u110))
 (define-constant err-not-eligible (err u111))
 (define-constant err-invalid-rating (err u112))
+(define-constant err-already-wishlisted (err u113))
+(define-constant err-not-wishlisted (err u114))
 
 (define-map cooperatives
     principal
@@ -94,6 +96,19 @@
         count: uint,
         sum: uint,
     }
+)
+
+(define-map wishlists
+    {
+        buyer: principal,
+        product-id: uint,
+    }
+    { added-at: uint }
+)
+
+(define-map wishlist-stats
+    uint
+    { wishlist-count: uint }
 )
 
 (define-data-var next-product-id uint u1)
@@ -362,6 +377,50 @@
     )
 )
 
+(define-public (add-to-wishlist (product-id uint))
+    (let (
+            (product-data (unwrap! (map-get? products product-id) err-not-found))
+            (wishlist-key {
+                buyer: tx-sender,
+                product-id: product-id,
+            })
+        )
+        (asserts! (get active product-data) err-product-unavailable)
+        (asserts! (is-none (map-get? wishlists wishlist-key))
+            err-already-wishlisted
+        )
+        (map-set wishlists wishlist-key { added-at: stacks-block-height })
+        (let ((existing-stats (map-get? wishlist-stats product-id)))
+            (match existing-stats
+                stats (map-set wishlist-stats product-id { wishlist-count: (+ (get wishlist-count stats) u1) })
+                (map-set wishlist-stats product-id { wishlist-count: u1 })
+            )
+        )
+        (ok true)
+    )
+)
+
+(define-public (remove-from-wishlist (product-id uint))
+    (let ((wishlist-key {
+            buyer: tx-sender,
+            product-id: product-id,
+        }))
+        (asserts! (is-some (map-get? wishlists wishlist-key)) err-not-wishlisted)
+        (map-delete wishlists wishlist-key)
+        (let ((existing-stats (map-get? wishlist-stats product-id)))
+            (match existing-stats
+                stats (map-set wishlist-stats product-id { wishlist-count: (if (> (get wishlist-count stats) u0)
+                    (- (get wishlist-count stats) u1)
+                    u0
+                ) }
+                )
+                true
+            )
+        )
+        (ok true)
+    )
+)
+
 (define-public (set-platform-fee (new-fee uint))
     (begin
         (asserts! (is-eq tx-sender contract-owner) err-owner-only)
@@ -459,6 +518,35 @@
 
 (define-read-only (get-next-order-id)
     (var-get next-order-id)
+)
+
+(define-read-only (is-wishlisted
+        (product-id uint)
+        (buyer principal)
+    )
+    (is-some (map-get? wishlists {
+        buyer: buyer,
+        product-id: product-id,
+    }))
+)
+
+(define-read-only (get-wishlist-item
+        (product-id uint)
+        (buyer principal)
+    )
+    (map-get? wishlists {
+        buyer: buyer,
+        product-id: product-id,
+    })
+)
+
+(define-read-only (get-wishlist-count (product-id uint))
+    (let ((stats (map-get? wishlist-stats product-id)))
+        (match stats
+            wishlist-data (get wishlist-count wishlist-data)
+            u0
+        )
+    )
 )
 
 (define-read-only (calculate-total-with-fee
